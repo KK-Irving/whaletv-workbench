@@ -1,0 +1,40 @@
+name: 功能建议
+description: 新功能或使用体验改进
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先搜索现有 Issue。描述清楚「你的使用场景」比「要什么按钮」更有帮助。**请不要在 Issue 里粘贴敏感内容。**
+  - type: dropdown
+    id: area
+    attributes:
+      label: 相关功能区
+      options:
+        - 工作台面板（条目/分组/搜索）
+        - 技能专区（安装/导入/停用/回收站/更新）
+        - 技能市场
+        - 检查更新 / 一键更新
+        - 新功能区
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景
+      description: 你现在的工作流是什么，哪一步费时/别扭
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望效果
+      description: 你希望工作台怎么做（越具体越好，附草图/截图更佳）
+    validations:
+      required: true
+  - type: textarea
+    id: alternative
+    attributes:
+      label: 现有替代
+      description: 目前你用什么方式绕过这个问题

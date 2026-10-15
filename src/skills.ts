@@ -62,6 +62,23 @@ export const USER_DSH_SKILLS_DIR = join(DSH_HOME, 'skills')
 const IMPORT_STAGING_DIR = join(WORKBENCH_STATE_DIR, '.staging')
 
 /**
+ * Lifecycle holding areas (v0.8.20). dsh's own filesystem provider scans the
+ * skills root directly, so a skill can only leave the catalog by LEAVING the
+ * directory — flags alone would keep it visible. Both areas therefore hold
+ * the actual files:
+ *   - `.skills-suspended/` — 停用: kept for quick re-enable, out of every
+ *     provider's view (ours and dsh's alike).
+ *   - `.skills-trash/` — 卸载: recoverable for as long as the record stands;
+ *     `purge` is the only hard delete.
+ * Entries in both keep their original basename plus a stamp suffix for the
+ * trash so a later reinstall of the same name can never collide with the
+ * parked copy.
+ */
+const SUSPENDED_DIR = join(WORKBENCH_STATE_DIR, '.skills-suspended')
+
+const TRASH_DIR = join(WORKBENCH_STATE_DIR, '.skills-trash')
+
+/**
  * Skill versioning records (roadmap P3-20): one line per workbench-installed
  * skill with its Git origin / SHA / sub-path, enabling the per-skill
  * "检查更新" (P3-21). Plain Host-owned JSON — not a settings field — so the
@@ -130,11 +147,19 @@ function pruneInstalledRecords(names: readonly string[]): void {
  * dsh-skill-filesystem provider).
  */
 function findManagedSkillPath(name: string): string | undefined {
+  return locateManagedSkill(name)?.path
+}
+
+/**
+ * Locate a managed skill's files AND their shape — the lifecycle moves need
+ * to know whether they are renaming a directory or a single markdown file.
+ */
+function locateManagedSkill(name: string): { kind: 'bundle' | 'flat'; path: string } | undefined {
   const bundleDir = join(USER_DSH_SKILLS_DIR, name)
   const bundleSkill = join(bundleDir, 'SKILL.md')
-  if (existsSync(bundleSkill)) return bundleSkill
+  if (existsSync(bundleSkill) && statSync(bundleDir).isDirectory()) return { kind: 'bundle', path: bundleDir }
   const flat = join(USER_DSH_SKILLS_DIR, `${name}.md`)
-  if (existsSync(flat)) return flat
+  if (existsSync(flat)) return { kind: 'flat', path: flat }
   return undefined
 }
 
@@ -210,7 +235,7 @@ async function buildSkillList(
       removable: recordByName.has(s.name) || findManagedSkillPath(s.name) !== undefined,
       ...(recordByName.has(s.name) ? { origin: recordByName.get(s.name) } : {}),
     }))
-    return { ok: true, skills, complete: snap.complete }
+    return { ok: true, skills, complete: snap.complete, ...buildSuspendedAndTrashed(records) }
   } catch (error) {
     return {
       ok: false, skills: [], complete: false,
@@ -654,32 +679,214 @@ function registerWorkbenchSkillProvider(ctx: Context): { invalidate: () => void 
 }
 
 /**
- * Remove a workbench-installed skill directory. Refuses to touch anything
- * outside `$DSH_HOME/skills` — the only place install writes to.
+ * Move a workbench-installed skill out of `$DSH_HOME/skills` into the trash
+ * area (可恢复卸载). Nothing is deleted here — `purgeSkillTrash` is the only
+ * hard delete, and until then 恢复 puts the files back byte-identical via a
+ * same-volume rename. Refuses to touch anything outside the skills root —
+ * the only place install writes to.
+ *
+ * @returns the entry name the skill now has inside the trash dir (recorded
+ *   on the versioning record by the route so 恢复 can find it again).
  */
-function removeSkillOnDisk(name: string): void {
+function removeSkillOnDisk(name: string): { trashEntry: string } {
   if (!SKILL_NAME_PATTERN.test(name)) {
     throw new Error(`skill 名称必须为 kebab-case，收到：${name}`)
   }
-  const bundleDir = join(USER_DSH_SKILLS_DIR, name)
-  const flat = join(USER_DSH_SKILLS_DIR, `${name}.md`)
-  // Prefer bundle removal when both shapes exist. Same retry posture as the
-  // staging sweep: git.exe / antivirus can hold handles on freshly-written
-  // files, and a bare rmSync loses that race on Windows.
-  if (existsSync(bundleDir) && statSync(bundleDir).isDirectory()) {
-    rmSync(bundleDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 })
+  const located = locateManagedSkill(name)
+  if (located === undefined) {
+    throw new Error(`未找到 skill：${name}（工作台只能停用/卸载自己写入 $DSH_HOME/skills 的 skill）`)
+  }
+  // Stamp the trash entry with the time so a later reinstall of the same
+  // skill can coexist with its parked copy without overwriting it.
+  const stamp = Date.now().toString(36)
+  const flat = located.kind === 'flat'
+  const trashEntry = flat ? `${name}.${stamp}.md` : `${name}.${stamp}`
+  mkdirSync(TRASH_DIR, { recursive: true })
+  const target = join(TRASH_DIR, trashEntry)
+  try {
+    renameSync(located.path, target)
+  } catch (error) {
+    // Cross-device or handle-locked rename: fall back to copy+delete with
+    // the same Windows-friendly retry posture as the staging sweep.
+    try {
+      if (flat) {
+        cpSync(located.path, target)
+        rmSync(located.path, { force: true, maxRetries: 8, retryDelay: 250 })
+      } else {
+        installBundleDir(located.path, target, IMPORT_STAGING_DIR)
+        rmSync(located.path, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 })
+      }
+    } catch {
+      throw new Error(`移动到回收站失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  return { trashEntry }
+}
+
+/**
+ * Move a skill's files between the skills root and a lifecycle holding area
+ * (停用 → `.skills-suspended/`, 启用 → back). Same-volume rename is atomic;
+ * the copy+delete fallback covers the exotic cases rename can't.
+ */
+function moveSkillEntry(from: string, to: string, flat: boolean): void {
+  try {
+    renameSync(from, to)
+  } catch (error) {
+    try {
+      if (flat) {
+        cpSync(from, to)
+        rmSync(from, { force: true, maxRetries: 8, retryDelay: 250 })
+      } else {
+        installBundleDir(from, to, IMPORT_STAGING_DIR)
+        rmSync(from, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 })
+      }
+    } catch {
+      throw new Error(`移动技能目录失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+}
+
+/**
+ * 停用 / 启用 a workbench-installed skill. Suspended skills keep their
+ * versioning record but their files move out of the skills root, so every
+ * provider (ours and dsh's) stops listing them until they are enabled again.
+ * An enable refuses when the skills root grew a same-name entry in the
+ * meantime — overwriting silently would destroy the newer copy.
+ */
+function suspendSkillOnDisk(name: string, suspended: boolean): void {
+  if (!SKILL_NAME_PATTERN.test(name)) {
+    throw new Error(`skill 名称必须为 kebab-case，收到：${name}`)
+  }
+  const record = readInstalledRecords().find(entry => entry.name === name)
+  if (suspended) {
+    if (record?.trashedAt !== undefined) throw new Error(`「${name}」已在回收站，请先恢复再停用`)
+    if (record?.disabled === true) throw new Error(`「${name}」已处于停用状态`)
+    const located = locateManagedSkill(name)
+    if (located === undefined) {
+      throw new Error(`未找到 skill：${name}（工作台只能停用自己写入 $DSH_HOME/skills 的 skill）`)
+    }
+    const flat = located.kind === 'flat'
+    const suspendedEntry = flat ? `${name}.md` : name
+    mkdirSync(SUSPENDED_DIR, { recursive: true })
+    const target = join(SUSPENDED_DIR, suspendedEntry)
+    if (existsSync(target)) throw new Error(`停放区已有同名条目：${suspendedEntry}`)
+    moveSkillEntry(located.path, target, flat)
+    upsertInstalledRecords([{
+      ...(record ?? { name, installedAt: new Date().toISOString() }),
+      disabled: true,
+      suspendedEntry,
+    }])
     return
   }
-  if (existsSync(flat)) {
-    rmSync(flat, { force: true, maxRetries: 8, retryDelay: 250 })
-    return
+  // Enable: the record must remember where its files were parked.
+  if (record?.disabled !== true || record.suspendedEntry === undefined) {
+    throw new Error(`「${name}」不在停用列表中`)
   }
-  throw new Error(`未找到 skill：${name}（工作台只能删除自己写入 $DSH_HOME/skills 的 skill）`)
+  const src = join(SUSPENDED_DIR, record.suspendedEntry)
+  if (!existsSync(src)) throw new Error(`停放区条目丢失：${record.suspendedEntry}`)
+  const flat = record.suspendedEntry.endsWith('.md')
+  const dest = join(USER_DSH_SKILLS_DIR, flat ? `${name}.md` : name)
+  if (existsSync(dest)) throw new Error(`技能根目录已存在同名条目：${basename(dest)}；请先处理该条目再启用`)
+  mkdirSync(USER_DSH_SKILLS_DIR, { recursive: true })
+  moveSkillEntry(src, dest, flat)
+  upsertInstalledRecords([stripLifecycle(record)])
+}
+
+/**
+ * Restore a trashed skill back into `$DSH_HOME/skills` (恢复). Refuses when
+ * the root grew a same-name entry after the uninstall — the trash copy is
+ * never allowed to silently overwrite newer files.
+ */
+function restoreSkillFromTrash(name: string): { restoredTo: string } {
+  const record = readInstalledRecords().find(entry => entry.name === name)
+  if (record?.trashedAt === undefined || record.trashEntry === undefined) {
+    throw new Error(`「${name}」不在回收站中`)
+  }
+  const src = join(TRASH_DIR, record.trashEntry)
+  if (!existsSync(src)) throw new Error(`回收站条目丢失：${record.trashEntry}`)
+  const flat = record.trashEntry.endsWith('.md')
+  const dest = join(USER_DSH_SKILLS_DIR, flat ? `${name}.md` : name)
+  if (existsSync(dest)) throw new Error(`技能根目录已存在同名条目：${basename(dest)}；恢复会覆盖它，请先处理该条目`)
+  mkdirSync(USER_DSH_SKILLS_DIR, { recursive: true })
+  moveSkillEntry(src, dest, flat)
+  upsertInstalledRecords([stripLifecycle(record)])
+  return { restoredTo: dest }
+}
+
+/**
+ * Hard-delete a trashed skill's files and drop its versioning record. The
+ * ONLY path that destroys skill data — everything else parks files.
+ */
+function purgeSkillTrash(name: string): void {
+  const record = readInstalledRecords().find(entry => entry.name === name)
+  if (record?.trashedAt === undefined || record.trashEntry === undefined) {
+    throw new Error(`「${name}」不在回收站中`)
+  }
+  const src = join(TRASH_DIR, record.trashEntry)
+  if (existsSync(src)) {
+    rmSync(src, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 })
+  }
+  pruneInstalledRecords([name])
+}
+
+/**
+ * Prepare a clean record for a reinstall of `name`: drop any lifecycle
+ * state (the fresh files are on the skills root and active) and sweep away
+ * whatever parked copies the old record still pointed at, so they can't
+ * linger as orphans. Best-effort on the sweep; the returned record is exact.
+ */
+function clearSkillLifecycleForReinstall(name: string): WorkbenchInstalledSkill {
+  const previous = readInstalledRecords().find(entry => entry.name === name)
+  if (previous !== undefined) {
+    if (previous.suspendedEntry !== undefined) {
+      try { rmSync(join(SUSPENDED_DIR, previous.suspendedEntry), { recursive: true, force: true, maxRetries: 4, retryDelay: 250 }) } catch { /* best-effort */ }
+    }
+    if (previous.trashEntry !== undefined) {
+      try { rmSync(join(TRASH_DIR, previous.trashEntry), { recursive: true, force: true, maxRetries: 4, retryDelay: 250 }) } catch { /* best-effort */ }
+    }
+  }
+  return previous === undefined ? { name, installedAt: new Date().toISOString() } : stripLifecycle(previous)
+}
+
+/** Drop the lifecycle fields from a record (files are active again). */
+function stripLifecycle(record: WorkbenchInstalledSkill): WorkbenchInstalledSkill {
+  const { disabled: _disabled, suspendedEntry: _suspended, trashedAt: _trashedAt, trashEntry: _trashEntry, ...rest } = record
+  return rest
+}
+
+/**
+ * Project the suspended + trashed lists for GET /skills from the versioning
+ * records. The suspended rows re-read the parked SKILL.md's frontmatter for
+ * a description — best-effort, an unreadable body just means no description.
+ */
+function buildSuspendedAndTrashed(records: readonly WorkbenchInstalledSkill[]): {
+  suspended: Array<{ name: string; description?: string; installedAt: string }>
+  trashed: Array<{ name: string; trashedAt: string }>
+} {
+  const suspended: Array<{ name: string; description?: string; installedAt: string }> = []
+  const trashed: Array<{ name: string; trashedAt: string }> = []
+  for (const record of records) {
+    if (record.trashedAt !== undefined) {
+      trashed.push({ name: record.name, trashedAt: record.trashedAt })
+      continue
+    }
+    if (record.disabled === true && record.suspendedEntry !== undefined) {
+      let description: string | undefined
+      try {
+        const skillMd = join(SUSPENDED_DIR, record.suspendedEntry, 'SKILL.md')
+        description = parseFrontmatter(readFileSync(skillMd, 'utf8')).front.description
+      } catch { /* display-only */ }
+      suspended.push({ name: record.name, ...(description !== undefined && description !== '' ? { description } : {}), installedAt: record.installedAt })
+    }
+  }
+  return { suspended, trashed }
 }
 
 export {
   sweepStagingDir, registerWorkbenchSkillProvider, buildSkillList, buildSkillDebug,
   readInstalledRecords, upsertInstalledRecords, pruneInstalledRecords,
   installSkillOnDisk, importSkillFromGit, removeSkillOnDisk,
+  suspendSkillOnDisk, restoreSkillFromTrash, purgeSkillTrash,
+  clearSkillLifecycleForReinstall,
   parseFrontmatter,
 }

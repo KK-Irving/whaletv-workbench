@@ -23,7 +23,12 @@
  *   POST /skills/import      → shallow-clone a git repo and copy the named
  *                              skill body (bundle or flat markdown) into
  *                              $DSH_HOME/skills/<name>/
- *   POST /skills/remove      → remove a workbench-owned skill's dir
+ *   POST /skills/remove      → park a workbench-owned skill in the trash
+ *                              area (recoverable; nothing deleted)
+ *   POST /skills/suspend     → 停用/启用: move a skill's files between the
+ *                              skills root and the suspended holding area
+ *   POST /skills/restore     → put a trashed skill's files back
+ *   POST /skills/purge       → hard-delete a trashed skill + its record
  *   POST /skills/update      → re-clone the recorded origin and apply changes
  *   GET  /skills/market/search  → aggregate SkillHub + ClawHub search
  *   GET  /skills/market/detail  → one market skill's metadata + SKILL.md body
@@ -58,6 +63,7 @@ import type {
   WorkbenchConfig, WorkbenchGroup, WorkbenchItem,
   WorkbenchSessionFollowupRequest, WorkbenchSessionFollowupResult, WorkbenchSkillImportRequest,
   WorkbenchSkillImportResult, WorkbenchSkillInstallRequest, WorkbenchSkillInstallResult,
+  WorkbenchSkillLifecycleRequest, WorkbenchSkillLifecycleResult,
   WorkbenchSkillRemoveRequest, WorkbenchSkillRemoveResult,
   WorkbenchSkillUpdateRequest, WorkbenchSkillUpdateResult,
   WorkbenchState, WorkbenchUpdateHistory,
@@ -70,7 +76,7 @@ import { runUpdate, runUpdateCheck, runUpdateRollback, clearSkippedHead, readSki
 // Re-exported for the smoke suite: the pnpm build-approval helpers are pure
 // enough to test against fixtures (a real refusal message + a temp profile).
 export { approvalKeysFor, grantBuildApproval, isBuildApprovalRefusal, resolveProfileDir } from './pnpm-approval.ts'
-import { sweepStagingDir, registerWorkbenchSkillProvider, buildSkillList, buildSkillDebug, readInstalledRecords, upsertInstalledRecords, pruneInstalledRecords, installSkillOnDisk, importSkillFromGit, removeSkillOnDisk } from './skills.ts'
+import { sweepStagingDir, registerWorkbenchSkillProvider, buildSkillList, buildSkillDebug, readInstalledRecords, upsertInstalledRecords, installSkillOnDisk, importSkillFromGit, removeSkillOnDisk, suspendSkillOnDisk, restoreSkillFromTrash, purgeSkillTrash, clearSkillLifecycleForReinstall } from './skills.ts'
 import { installMarketSkill, marketDetail, readInstalledNamesForMarket, searchMarket } from './skill-market.ts'// Re-exported for the smoke suite: pure market aggregation/sanitization logic
 // tested against fixtures (no network in the gate).
 export { mergeMarketResults, sanitizeSkillDirName } from './skill-market.ts'
@@ -624,10 +630,12 @@ export function apply(ctx: Context, config: Config): void {
                 // existing skill (panel edit overwrite) must PRESERVE the
                 // previous origin fields (sourceUrl/sha/subPath/ref) — only
                 // the timestamp refreshes. A brand-new skill gets a bare
-                // record; the import route fills origins itself.
-                const previousRecord = readInstalledRecords().find(entry => entry.name === skillName)
+                // record; the import route fills origins itself. A fresh
+                // install is also active by definition: any parked
+                // suspended/trashed copies from a previous lifecycle are
+                // swept so they cannot linger as orphans.
                 upsertInstalledRecords([{
-                  ...(previousRecord ?? { name: skillName }),
+                  ...clearSkillLifecycleForReinstall(skillName),
                   installedAt: new Date().toISOString(),
                 }])
                 skillProvider.invalidate()
@@ -671,7 +679,9 @@ export function apply(ctx: Context, config: Config): void {
                 const installedAt = new Date().toISOString()
                 const sourceByName = new Map((outcome.sources ?? []).map(entry => [entry.name, entry.subPath]))
                 upsertInstalledRecords(outcome.installed.map(name => ({
-                  name,
+                  // A fresh import is active: park-state from a previous
+                  // lifecycle (suspended/trashed copies) is swept.
+                  ...clearSkillLifecycleForReinstall(name),
                   sourceUrl: request.url,
                   ...(outcome.sha !== undefined ? { sha: outcome.sha } : {}),
                   ...(sourceByName.get(name) !== undefined && sourceByName.get(name) !== '' ? { subPath: sourceByName.get(name)! } : {}),
@@ -702,7 +712,10 @@ export function apply(ctx: Context, config: Config): void {
           return
         }
 
-        // POST /skills/remove — rm the workbench-owned dir + registry entry.
+        // POST /skills/remove — move the workbench-owned skill into the
+        // trash area (可恢复卸载, v0.8.20). Files are parked, not deleted;
+        // the versioning record keeps `trashedAt` + the trash entry name so
+        // 恢复 can put them back and 彻底删除 can hard-delete on purpose.
         if (sub === '/skills/remove') {
           if (method !== 'POST') {
             sendJson(res, 405, { ok: false, error: '仅支持 POST 请求' })
@@ -714,13 +727,114 @@ export function apply(ctx: Context, config: Config): void {
                 const request = raw as WorkbenchSkillRemoveRequest
                 const skillName = cleanString(request.name)
                 if (skillName === undefined) throw new Error('skill 名称不能为空')
-                removeSkillOnDisk(skillName)
-                pruneInstalledRecords([skillName])
+                const { trashEntry } = removeSkillOnDisk(skillName)
+                const previous = readInstalledRecords().find(entry => entry.name === skillName)
+                upsertInstalledRecords([{
+                  ...(previous ?? { name: skillName, installedAt: new Date().toISOString() }),
+                  trashedAt: new Date().toISOString(),
+                  trashEntry,
+                }])
                 skillProvider.invalidate()
                 const result: WorkbenchSkillRemoveResult = { ok: true }
                 sendJson(res, 200, result)
               } catch (error) {
                 const result: WorkbenchSkillRemoveResult = {
+                  ok: false, error: error instanceof Error ? error.message : String(error),
+                }
+                sendJson(res, 400, result)
+              }
+            },
+            (error: unknown) => {
+              sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
+            },
+          )
+          return
+        }
+
+        // POST /skills/suspend — 停用/启用 (v0.8.20): move the skill's files
+        // between the skills root and the suspended holding area so every
+        // provider stops (or resumes) listing it, without touching the
+        // versioning record's origin fields.
+        if (sub === '/skills/suspend') {
+          if (method !== 'POST') {
+            sendJson(res, 405, { ok: false, error: '仅支持 POST 请求' })
+            return
+          }
+          void readJsonBody(req, MAX_SKILL_BYTES).then(
+            async (raw) => {
+              try {
+                const request = raw as WorkbenchSkillLifecycleRequest
+                const skillName = cleanString(request.name)
+                if (skillName === undefined) throw new Error('skill 名称不能为空')
+                suspendSkillOnDisk(skillName, request.suspended !== false)
+                skillProvider.invalidate()
+                const result: WorkbenchSkillLifecycleResult = { ok: true }
+                sendJson(res, 200, result)
+              } catch (error) {
+                const result: WorkbenchSkillLifecycleResult = {
+                  ok: false, error: error instanceof Error ? error.message : String(error),
+                }
+                sendJson(res, 400, result)
+              }
+            },
+            (error: unknown) => {
+              sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
+            },
+          )
+          return
+        }
+
+        // POST /skills/restore — put a trashed skill's files back into the
+        // skills root (恢复, v0.8.20). Never overwrites a same-name entry
+        // that appeared after the uninstall.
+        if (sub === '/skills/restore') {
+          if (method !== 'POST') {
+            sendJson(res, 405, { ok: false, error: '仅支持 POST 请求' })
+            return
+          }
+          void readJsonBody(req, MAX_SKILL_BYTES).then(
+            async (raw) => {
+              try {
+                const request = raw as WorkbenchSkillLifecycleRequest
+                const skillName = cleanString(request.name)
+                if (skillName === undefined) throw new Error('skill 名称不能为空')
+                restoreSkillFromTrash(skillName)
+                skillProvider.invalidate()
+                const result: WorkbenchSkillLifecycleResult = { ok: true }
+                sendJson(res, 200, result)
+              } catch (error) {
+                const result: WorkbenchSkillLifecycleResult = {
+                  ok: false, error: error instanceof Error ? error.message : String(error),
+                }
+                sendJson(res, 400, result)
+              }
+            },
+            (error: unknown) => {
+              sendJson(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
+            },
+          )
+          return
+        }
+
+        // POST /skills/purge — hard-delete a trashed skill's files and drop
+        // its record (彻底删除, v0.8.20). The only destructive lifecycle step.
+        if (sub === '/skills/purge') {
+          if (method !== 'POST') {
+            sendJson(res, 405, { ok: false, error: '仅支持 POST 请求' })
+            return
+          }
+          void readJsonBody(req, MAX_SKILL_BYTES).then(
+            async (raw) => {
+              try {
+                const request = raw as WorkbenchSkillLifecycleRequest
+                const skillName = cleanString(request.name)
+                if (skillName === undefined) throw new Error('skill 名称不能为空')
+                purgeSkillTrash(skillName)
+                skillProvider.invalidate()
+                const result: WorkbenchSkillLifecycleResult = { ok: true }
+                sendJson(res, 200, result)
+              } catch (error) {
+                const result: WorkbenchSkillLifecycleResult = {
                   ok: false, error: error instanceof Error ? error.message : String(error),
                 }
                 sendJson(res, 400, result)
@@ -749,6 +863,8 @@ export function apply(ctx: Context, config: Config): void {
                 if (name === undefined) throw new Error('name 不能为空')
                 const record = readInstalledRecords().find(entry => entry.name === name)
                 if (record === undefined) throw new Error(`没有「${name}」的安装记录，无法检查更新`)
+                if (record.trashedAt !== undefined) throw new Error(`「${name}」已在回收站：请先恢复再检查更新`)
+                if (record.disabled === true) throw new Error(`「${name}」处于停用状态：请先启用再检查更新`)
                 if (record.sourceUrl === undefined || record.sourceUrl === '') {
                   throw new Error(`「${name}」是手写技能，没有来源仓库可更新`)
                 }
@@ -843,9 +959,10 @@ export function apply(ctx: Context, config: Config): void {
                 // Record provenance so a future market "check updates" can
                 // re-download from the same entry (mirror the git-import flow).
                 // `name` is the on-disk directory identity, matching what the
-                // catalog builder lists.
+                // catalog builder lists. A fresh install is active: lifecycle
+                // park-state from a previous one is swept.
                 upsertInstalledRecords([{
-                  name: outcome.dirName,
+                  ...clearSkillLifecycleForReinstall(outcome.dirName),
                   installedAt: new Date().toISOString(),
                   market: {
                     source: outcome.source === 'clawhub' ? 'clawhub' : 'skillhub',

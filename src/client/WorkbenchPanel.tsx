@@ -21,6 +21,7 @@ import type { WorkbenchItem, WorkbenchUpdateProgress } from '../shared.ts'
 import { WORKBENCH_ICON } from './icon.ts'
 import css from './WorkbenchPanel.module.css'
 import { SkillsSection } from './SkillsSection.tsx'
+import { cancelInFlightWorkbenchRequests } from './net.ts'
 import { ConfirmDialog } from './panel/ConfirmDialog.tsx'
 import type { ConfirmRequest } from './panel/ConfirmDialog.tsx'
 import { ItemCard } from './panel/ItemCard.tsx'
@@ -56,6 +57,10 @@ export function WorkbenchPanel({
   installSkill,
   importSkill,
   updateSkill,
+  removeSkill,
+  suspendSkill,
+  restoreSkill,
+  purgeSkill,
   marketSearch,
   marketDetail,
   marketInstall,
@@ -143,6 +148,12 @@ export function WorkbenchPanel({
     void reloadHistory()
     void reloadUsage()
   }, [open, reload, reloadSkills, reloadHistory, reloadUsage])
+
+  // In-flight request hygiene (v0.8.20): when the panel unmounts (closed,
+  // or the whole plugin hot-swapped after an update), abort every request
+  // this generation still has on the wire so nothing resolves into a dead
+  // component or leaks into persisted store state.
+  useEffect(() => () => { cancelInFlightWorkbenchRequests() }, [])
 
   // Alt+W toggles the panel from anywhere on the page (roadmap P2-13).
   useEffect(() => {
@@ -502,6 +513,12 @@ export function WorkbenchPanel({
             marketSearch={marketSearch}
             marketDetail={marketDetail}
             marketInstall={marketInstall}
+            removeSkill={removeSkill}
+            suspendSkill={suspendSkill}
+            restoreSkill={restoreSkill}
+            purgeSkill={purgeSkill}
+            openUrl={openUrl}
+            askConfirm={askConfirm}
             onUse={(name) => { handleSkillUse(name) }}
             onReload={() => { void reloadSkills() }}
           />

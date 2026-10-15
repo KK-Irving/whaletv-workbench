@@ -11,6 +11,7 @@ import type {
   WorkbenchMarketDetail, WorkbenchMarketInstallRequest, WorkbenchMarketInstallResult,
   WorkbenchMarketItem,
 } from '../../shared.ts'
+import { isAbortError } from '../net.ts'
 import css from '../WorkbenchPanel.module.css'
 
 /** Reference-stable labels for MarkdownText (identity churn busts its cache). */
@@ -37,10 +38,12 @@ export function SkillsMarket(props: {
   marketSearch: MarketSearchFn
   marketDetail: MarketDetailFn
   marketInstall: MarketInstallFn
+  /** Open the registry-reported source page in a tab (v0.8.20). */
+  openUrl: (url: string) => void
   /** Refresh the installed catalog after a successful install. */
   onInstalled: () => void
 }) {
-  const { marketSearch, marketDetail, marketInstall, onInstalled } = props
+  const { marketSearch, marketDetail, marketInstall, openUrl, onInstalled } = props
   const [keyword, setKeyword] = useState('')
   const [source, setSource] = useState<'all' | 'skillhub' | 'clawhub'>('all')
   const [items, setItems] = useState<WorkbenchMarketItem[] | null>(null)
@@ -63,8 +66,10 @@ export function SkillsMarket(props: {
         setSearchError(`部分数据源失败：${result.errors.join('；')}`)
       }
     } catch (error) {
-      setSearchError(error instanceof Error ? error.message : String(error))
-      setItems([])
+      if (!isAbortError(error)) {
+        setSearchError(error instanceof Error ? error.message : String(error))
+        setItems([])
+      }
     } finally {
       setSearching(false)
     }
@@ -77,6 +82,7 @@ export function SkillsMarket(props: {
     try {
       setDetail(await marketDetail(item.source, item.slug, item.ownerHandle !== '' ? item.ownerHandle : undefined))
     } catch (error) {
+      if (isAbortError(error)) return
       setDetail({
         ok: true, source: item.source, slug: item.slug, name: item.displayName,
         summary: item.summary, author: item.author, downloads: item.downloads,
@@ -104,7 +110,7 @@ export function SkillsMarket(props: {
       setInstallNote(`已安装「${result.name ?? target.slug}」，目录：${result.dir}`)
       onInstalled()
     } catch (error) {
-      setInstallNote(`安装失败：${error instanceof Error ? error.message : String(error)}`)
+      if (!isAbortError(error)) setInstallNote(`安装失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {
       setInstallingSlug(null)
     }
@@ -199,6 +205,21 @@ export function SkillsMarket(props: {
               ↓ {formatCount(detail.downloads)}
               {detail.stars > 0 ? ` · ★ ${formatCount(detail.stars)}` : ''}
               {detail.version !== '' ? ` · v${detail.version}` : ''}
+              {detail.sourceUrl !== undefined && detail.sourceUrl !== '' && (
+                <>
+                  {' · '}
+                  <a
+                    href={detail.sourceUrl}
+                    onClick={(event) => {
+                      event.preventDefault()
+                      openUrl(detail.sourceUrl!)
+                    }}
+                    title="打开该技能在来源目录的页面（由数据源报告）"
+                  >
+                    来源页面
+                  </a>
+                </>
+              )}
             </span>
             <span className={css.spacer} />
             <Button

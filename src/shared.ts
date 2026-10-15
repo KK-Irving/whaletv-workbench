@@ -243,6 +243,35 @@ export interface WorkbenchInstalledSkill {
   market?: { source: 'skillhub' | 'clawhub'; slug: string; ownerHandle?: string }
   /** ISO-8601 install timestamp. */
   installedAt: string
+  /**
+   * Lifecycle (v0.8.20): true when the skill is suspended — its files were
+   * moved out of the skills root into the workbench state dir, so neither
+   * provider lists it until it is enabled again.
+   */
+  disabled?: boolean
+  /** The suspended entry's basename inside the suspended holding dir. */
+  suspendedEntry?: string
+  /** ISO-8601 timestamp when the skill was moved to the trash area. */
+  trashedAt?: string
+  /** The trashed entry's exact name inside the trash dir (suffix-stamped). */
+  trashEntry?: string
+}
+
+/**
+ * One suspended (停用) skill projected from its versioning record. Its files
+ * sit outside the skills root, so it cannot come from the live catalog —
+ * the row is reconstructed from the record plus the moved SKILL.md.
+ */
+export interface WorkbenchSuspendedSkill {
+  name: string
+  description?: string
+  installedAt: string
+}
+
+/** One trashed (可恢复卸载) skill projected from its versioning record. */
+export interface WorkbenchTrashedSkill {
+  name: string
+  trashedAt: string
 }
 
 /** Wire projection of one skill summary from `ctx.skills.list()`. Model-facing
@@ -264,6 +293,13 @@ export interface WorkbenchSkillSummary {
 export interface WorkbenchSkillList {
   ok: boolean
   skills: WorkbenchSkillSummary[]
+  /**
+   * Suspended (停用) skills — absent on a stale Host that predates the
+   * lifecycle routes, so the client hides those sections on undefined.
+   */
+  suspended?: WorkbenchSuspendedSkill[]
+  /** Trashed (可恢复卸载) skills — same staleness rule as `suspended`. */
+  trashed?: WorkbenchTrashedSkill[]
   /** True only when every provider completed the discovery. */
   complete: boolean
   error?: string
@@ -336,6 +372,23 @@ export interface WorkbenchSkillRemoveRequest {
 
 /** POST /whaletv/workbench/skills/remove response. */
 export interface WorkbenchSkillRemoveResult {
+  ok: boolean
+  error?: string
+}
+
+/**
+ * Payload shared by the skill lifecycle routes (v0.8.20):
+ * `POST /skills/suspend` carries `{ name, suspended }`; `POST /skills/restore`
+ * and `POST /skills/purge` carry `{ name }` only.
+ */
+export interface WorkbenchSkillLifecycleRequest {
+  name: string
+  /** True to suspend (停用), false to re-enable (启用). Suspend-only. */
+  suspended?: boolean
+}
+
+/** Response shared by /skills/suspend, /skills/restore and /skills/purge. */
+export interface WorkbenchSkillLifecycleResult {
   ok: boolean
   error?: string
 }
@@ -428,6 +481,12 @@ export interface WorkbenchMarketDetail {
   version: string
   /** SKILL.md body (SkillHub file API); empty when unavailable. */
   readme: string
+  /**
+   * Source page URL the registry itself reports for this skill, when its
+   * detail payload carries one (homepage / repository field). Absent when
+   * the source offers nothing — never synthesized by the Host.
+   */
+  sourceUrl?: string
 }
 
 /** POST /whaletv/workbench/skills/market/install payload. */

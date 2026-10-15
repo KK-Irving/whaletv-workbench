@@ -1,6 +1,6 @@
 {
   "name": "whaletv-workbench",
-  "version": "0.8.19",
+  "version": "0.8.20",
   "private": true,
   "description": "WhaleTV 工作台插件：网页/文档/应用/技能一键跳转 + 点击即用的自更新，热插入 DeepSeek Harness (dsh) Web 界面",
   "license": "MIT",
@@ -49,7 +49,8 @@
     "smoke": "pnpm run check:version && pnpm run check:lib && pnpm run check:types && pnpm run lint && pnpm run test:unit && node scripts/smoke-client.mjs && node scripts/smoke-apply.mjs && node scripts/smoke-host.mjs",
     "smoke:ci": "pnpm run check:version && pnpm run check:lib && pnpm run lint && pnpm run test:unit && node scripts/smoke-client.mjs && node scripts/smoke-apply.mjs && node scripts/smoke-host.mjs",
     "link:harness": "node scripts/link-harness-deps.mjs",
-    "install:profile": "node scripts/install-profile.mjs"
+    "install:profile": "node scripts/install-profile.mjs",
+    "release:notes": "node scripts/make-release-notes.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

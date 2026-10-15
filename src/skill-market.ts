@@ -268,6 +268,16 @@ export interface MarketDetail {
   verified: boolean
   version: string
   readme: string
+  /** Source page the registry itself reports (homepage/repository); absent otherwise. */
+  sourceUrl?: string
+}
+
+/** First string among the candidate fields a registry may name its page by. */
+function pickSourceUrl(...candidates: unknown[]): string | undefined {
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && /^https?:\/\//.test(candidate)) return candidate
+  }
+  return undefined
 }
 
 /** Detail with source fallback and the best-effort README/body resolution. */
@@ -281,6 +291,10 @@ export async function marketDetail(source: string, slug: string, ownerHandle?: s
         const data = await postJson(`${SKILLHUB_API}/api/v1/skills/batch`, { slugs: [slug] }) as { items?: Array<{ skill?: Record<string, unknown>; owner?: Record<string, unknown>; latestVersion?: Record<string, unknown> }> }
         const item = data.items?.[0]
         const skill = (item?.skill ?? {}) as Record<string, unknown>
+        // The batch entry itself may carry a page/homepage beside the typed
+        // skill object; probe it through a wide view.
+        const entryWide = (item ?? {}) as Record<string, unknown>
+        const skillhubSource = pickSourceUrl(skill.homepage, skill.repository, skill.sourceUrl, entryWide.homepage, entryWide.sourceUrl)
         base = {
           source: 'skillhub',
           name: String(skill.name ?? slug),
@@ -292,12 +306,14 @@ export async function marketDetail(source: string, slug: string, ownerHandle?: s
           stars: Number(skill.stars ?? 0),
           verified: skill.verified === true,
           version: String((item?.latestVersion as { version?: string } | undefined)?.version ?? ''),
+          ...(skillhubSource !== undefined ? { sourceUrl: skillhubSource } : {}),
         }
       } else {
         const params = new URLSearchParams()
         if (ownerHandle !== undefined && ownerHandle !== '') params.set('ownerHandle', ownerHandle)
         const data = await getJson(`${CLAWHUB_API}/api/v1/skills/${encodeURIComponent(slug)}?${params.toString()}`) as Record<string, unknown>
         const skill = data.skill as Record<string, unknown> | undefined
+        const clawSource = pickSourceUrl(data.homepage, data.repository, skill?.homepage, skill?.repository)
         base = {
           source: 'clawhub',
           name: String(data.name ?? skill?.name ?? slug),
@@ -309,6 +325,7 @@ export async function marketDetail(source: string, slug: string, ownerHandle?: s
           stars: Number((data.metrics as { bookmarks?: number } | undefined)?.bookmarks ?? 0),
           verified: data.official === true,
           version: String(data.version ?? (skill?.version as string | undefined) ?? ''),
+          ...(clawSource !== undefined ? { sourceUrl: clawSource } : {}),
         }
       }
       break

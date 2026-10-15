@@ -25,7 +25,7 @@
  * Usage: node scripts/smoke-host.mjs   (requires a built lib/index.js)
  */
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import { dirname, join } from 'node:path'
@@ -318,7 +318,74 @@ try {
     if (got !== want) throw new Error(`sanitizeSkillDirName(${input}) = ${got}, want ${want}`)
   }
 
-  console.log('smoke-host: OK — prefix dispatch (state/config/update*/usage/health/icon/session), sanitize + persist, 405/404 + git-import/skip/icon boundaries + restart routes removed, pnpm build-approval plumbing, market aggregation')
+  // 17. Skill lifecycle (v0.8.20): install → suspend → enable → remove
+  //     (trash) → restore → purge. Exercises the three new routes end-to-end
+  //     against the temp $DSH_HOME and asserts the /skills projections.
+  const skillName = 'lifecycle-demo'
+  const skillBody = '---\nname: lifecycle-demo\ndescription: lifecycle smoke\n---\nbody\n'
+  const installRes = await request('POST', '/skills/install', JSON.stringify({ name: skillName, content: skillBody }))
+  if (installRes.status !== 200 || installRes.body.ok !== true) {
+    throw new Error(`lifecycle install failed: ${installRes.status} ${JSON.stringify(installRes.body)}`)
+  }
+  const skillsRoot = join(TMP_DSH_HOME, 'skills')
+  const suspendedRoot = join(TMP_DSH_HOME, 'whaletv-workbench', '.skills-suspended')
+  const trashRoot = join(TMP_DSH_HOME, 'whaletv-workbench', '.skills-trash')
+  const skillDir = join(skillsRoot, skillName)
+
+  const list = async () => {
+    const res = await request('GET', '/skills')
+    if (res.status !== 200 || res.body.ok !== true) throw new Error(`/skills failed: ${res.status}`)
+    return res.body
+  }
+
+  // Suspend: the dir LEAVES the skills root (dsh's own provider must stop
+  // seeing it too) and the projection lists it.
+  const suspendRes = await request('POST', '/skills/suspend', JSON.stringify({ name: skillName, suspended: true }))
+  if (suspendRes.status !== 200 || suspendRes.body.ok !== true) throw new Error(`suspend failed: ${JSON.stringify(suspendRes.body)}`)
+  if (existsSync(skillDir)) throw new Error('suspend must move the dir out of the skills root')
+  if (!existsSync(join(suspendedRoot, skillName))) throw new Error('suspend must park the dir in .skills-suspended')
+  let projected = await list()
+  if (projected.suspended?.length !== 1 || projected.suspended[0].name !== skillName) {
+    throw new Error(`/skills suspended projection: ${JSON.stringify(projected.suspended)}`)
+  }
+
+  // Enable puts the files back; a second enable refuses (not suspended).
+  const enableRes = await request('POST', '/skills/suspend', JSON.stringify({ name: skillName, suspended: false }))
+  if (enableRes.status !== 200 || enableRes.body.ok !== true) throw new Error(`enable failed: ${JSON.stringify(enableRes.body)}`)
+  if (!existsSync(join(skillDir, 'SKILL.md'))) throw new Error('enable must restore the bundle dir')
+  const doubleEnable = await request('POST', '/skills/suspend', JSON.stringify({ name: skillName, suspended: false }))
+  if (doubleEnable.status !== 400) throw new Error(`double enable should 400: ${JSON.stringify(doubleEnable.body)}`)
+
+  // Remove parks the dir in the trash area (nothing deleted) and the
+  // projection lists it as trashed.
+  const removeRes = await request('POST', '/skills/remove', JSON.stringify({ name: skillName }))
+  if (removeRes.status !== 200 || removeRes.body.ok !== true) throw new Error(`remove failed: ${JSON.stringify(removeRes.body)}`)
+  if (existsSync(skillDir)) throw new Error('remove must move the dir out of the skills root')
+  const trashEntries = existsSync(trashRoot) ? readdirSync(trashRoot) : []
+  if (trashEntries.length !== 1 || !trashEntries[0].startsWith(skillName)) {
+    throw new Error(`trash area content: ${JSON.stringify(trashEntries)}`)
+  }
+  projected = await list()
+  if (projected.trashed?.length !== 1 || projected.trashed[0].name !== skillName) {
+    throw new Error(`/skills trashed projection: ${JSON.stringify(projected.trashed)}`)
+  }
+
+  // Restore brings the files back; purge then hard-deletes and clears the row.
+  const restoreRes = await request('POST', '/skills/restore', JSON.stringify({ name: skillName }))
+  if (restoreRes.status !== 200 || restoreRes.body.ok !== true) throw new Error(`restore failed: ${JSON.stringify(restoreRes.body)}`)
+  if (!existsSync(join(skillDir, 'SKILL.md'))) throw new Error('restore must put the bundle back')
+  await request('POST', '/skills/remove', JSON.stringify({ name: skillName }))
+  const purgeRes = await request('POST', '/skills/purge', JSON.stringify({ name: skillName }))
+  if (purgeRes.status !== 200 || purgeRes.body.ok !== true) throw new Error(`purge failed: ${JSON.stringify(purgeRes.body)}`)
+  if (existsSync(skillDir)) throw new Error('purge must hard-delete the parked copy')
+  projected = await list()
+  if (projected.trashed?.length !== 0) throw new Error(`purge must clear the trashed row: ${JSON.stringify(projected.trashed)}`)
+
+  // Lifecycle routes refuse unknown names with a readable 400.
+  const unknownSuspend = await request('POST', '/skills/suspend', JSON.stringify({ name: 'no-such-skill', suspended: true }))
+  if (unknownSuspend.status !== 400) throw new Error(`suspend of unknown skill should 400: ${JSON.stringify(unknownSuspend.body)}`)
+
+  console.log('smoke-host: OK — prefix dispatch (state/config/update*/usage/health/icon/session), sanitize + persist, 405/404 + git-import/skip/icon boundaries + restart routes removed, pnpm build-approval plumbing, market aggregation, skill lifecycle (suspend/enable/remove/restore/purge)')
 } catch (error) {
   console.error('smoke-host: FAILED:', error)
   process.exitCode = 1

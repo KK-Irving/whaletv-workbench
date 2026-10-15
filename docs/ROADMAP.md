@@ -14,22 +14,24 @@
 - ✅ **工程底座**：逐源诊断、smoke 覆盖安全边界、ADR ×2、link-harness 逐项容错 + 跨大版本补链
 - ✅ **实战验证**：跨过 **dsh 0.2.0-rc.2** 大版本（435 文件变更）零源码修改通过——去依赖架构经受住考验；volatile 访问器 `[object Object]` bug 由自识别诊断定位并修复
 
-**下一步方向（按价值排序，2026-09-30 晚复盘）**：
+**下一步方向（按价值排序，2026-09-30 晚复盘；0.8.20 复核更新）**：
 
-1. **[高] Host/Panel 拆分（P4-25/26 提级）**：`src/index.ts` 已 2105 行、`WorkbenchPanel.tsx` 1514 行——13 条路由 + 4 大功能域挤在单文件，对齐与 review 成本持续放大。建议 Host 拆 `routes/skills/update/usage-health-icon`，Panel 拆 `UpdateBanner/RecentBar/SkillsSection`
-2. **[高] 更新进度实时反馈**：dsh 0.2.0 plugin-manager 会 emit `plugin-manager/install-state` 事件（installing/applying 阶段 + registry 重试），Host 订阅后推给面板——当前点「更新」后是黑盒等待
-3. **[中] 面板内完整更新历史列表**（updates.json 数据已在，只差 UI）
+1. ✅ **[高] Host/Panel 拆分（P4-25/26）**：0.8.15–0.8.16 完成（Host 拆到领域模块 + panel/ 拆到 11 个文件）
+2. ✅ **[高] 更新进度实时反馈**：0.8.9 完成（进度轮询 + 阶段展示）
+3. ✅ **[中] 面板内完整更新历史列表**：0.8.9 完成（底部可展开完整历史 + 回滚）
 4. **[中] compat.ts 收口（P4-27）**：pluginManager/settings/mainView 等结构化访问散在各处，收口后对齐只需改一处
 5. ✅ **[中] 纯函数单测（0.8.18 落地）**：`scripts/unit.mjs`（`node --test`）覆盖 `isSemverGt` / `parseVersionField` 的正式/预发布/混合标识符/构建元数据/畸形输入边界，直接导入零依赖叶子模块 `src/semver.ts`——免构建、免 peer，全新 CI 检出即可跑。顺带修掉 `isSemverGt` 的预发布比较两处错序（数字标识符字典序、正式版与预发布倒置）。`suggestGitName`（嵌在 `.tsx`，依赖 React）/ `resolveSkillSource`（吃 `Stats`，触盘）非纯逻辑，留待后续抽离后再覆盖
-6. **[低] locale 字典（P2-18）、技能市场源（P3-22）、MCP 快捷卡片（P3-24）、favicon retention、/health 补私网防护（与 /icon 对齐）**
+6. **[低] locale 字典（P2-18）、MCP 快捷卡片（P3-24）、favicon retention、/health 补私网防护（与 /icon 对齐）**
 
-**剩余（原清单）**：
+**0.8.20 增量（2026-10-15）**：✅ 技能生命周期完整化（停用/启用 = 文件移出技能根目录到停放区；卸载进回收站可恢复；彻底删除为唯一硬删路径且走危险色确认；重装自动清停放副本；`GET /skills` 投影 `suspended`/`trashed`）；✅ 在途请求取消（`src/client/net.ts` 注册表 + 面板卸载统一 abort + 各写状态 catch 的 abort 静默）；✅ 市场详情透传数据源自报的 homepage/repository 为来源链接（无则不显示）；✅ 发版工程（`pnpm run release:notes` 生成发布说明 + SHA256SUMS、Issue 模板、AGENTS.md）。
+
+**剩余（0.8.20 复核后）**：
 
 - ⏳ P2-18 中英文 locale 字典（需 PropsLocale 注入改造三个组件，纯机械大改）
 - ⏳ P2-19 面板明暗对比度系统审计（新增 CSS 已用 token + fallback，全量审计待做）
-- ⏳ P3-22 技能市场/推荐源清单、P3-24 MCP 工具快捷卡片
-- ⏳ P4-25/26 Host 与 Panel 文件拆分、P4-27 dsh 兼容层收口 compat.ts、P4-30 tag + GitHub Release
-- ⏳ P1 补充：面板内完整更新历史列表展示（当前只有最近一条 + 回滚）
+- ⏳ P3-24 MCP 工具快捷卡片
+- ⏳ P4-27 dsh 兼容层收口 compat.ts
+- ⏳ P4-30 发版落地：tag + GitHub Release（`release:notes` 脚本已备好，剩在 GitHub 上建 Release 并贴 `.artifacts/release-v*.md`）
 
 ---
 

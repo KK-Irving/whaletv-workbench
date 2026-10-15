@@ -2,6 +2,48 @@
 
 Notable changes per version. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) loosely; pre-1.0 minor bumps carry feature-level changes because the API surface is still shaping up.
 
+## 0.8.20 — 2026-10-15
+
+### Added
+
+- **技能生命周期完整化：停用 / 启用、卸载进回收站、恢复、彻底删除。** 之前卸载是
+  直接硬删（这也是面板迟迟不提供删除按钮的原因）；现在整个生命周期都可控：
+  - **停用 / 启用**（`POST /skills/suspend`）：技能文件移出 `$DSH_HOME/skills/`
+    到工作台状态目录的停放区（`.skills-suspended/`）——dsh 自带的
+    dsh-skill-filesystem 与工作台自有 provider 都直接扫技能根目录，只加标记
+    挡不住它们的发现，所以停用必须是物理移出。启用移回；期间若技能根目录出现
+    同名条目则拒绝覆盖。
+  - **卸载进回收站**（`POST /skills/remove` 语义变更）：文件移入 `.skills-trash/`
+    （带时间戳后缀，重装同名永不互相覆盖），版本记录保留 `trashedAt` + 条目名。
+    **不再有任何静默硬删路径。**
+  - **恢复**（`POST /skills/restore`）：原样放回技能根目录；根目录同名时拒绝。
+  - **彻底删除**（`POST /skills/purge`）：唯一硬删路径，删停放副本 + 记录，
+    面板经危险色确认弹窗。
+  - 重装（手写/导入/市场）自动清掉同名的停放/回收站副本，不留孤儿。
+  - `GET /skills` 投影新增 `suspended` / `trashed` 两组列表（旧 Host 无此字段，
+    客户端按 undefined 隐藏）。
+  - 面板：已装卡片新增「停用」「卸载」按钮（卸载走确认弹窗）；列表下方新增
+    「已停用」「回收站」两个区块，分别提供「启用」与「恢复 / 彻底删除」。
+  - 已停用 / 已在回收站的技能，「检查更新」给出可读的 400 而不是静默覆盖。
+- **在途请求取消**：新增 `src/client/net.ts` 请求注册表——每个 Host 请求带
+  AbortController，面板卸载（关闭或热替换）时统一 abort。此前面板关闭瞬间的
+  在途请求会把结果/错误写进已卸载组件或残留 store（「更新失败」假警报）。所有
+  会把错误写入用户可见状态的 catch 路径（更新流 / 技能区 / 市场 / 数据加载）
+  都加了 abort 静默。
+- **市场详情来源链接**：SkillHub / ClawHub 详情响应里自报的 homepage /
+  repository 字段原样透传为 `sourceUrl`，详情弹窗展示「来源页面」链接（经
+  客户端开页路由）；来源不提供就不显示，**不合成任何 URL**。
+- **发版工程**：`pnpm run release:notes` 生成 `.artifacts/release-v<版本>.md`
+  （兼容 dsh 版本行 + CHANGELOG 对应条目 + lib/ 产物 SHA256SUMS）与
+  `SHA256SUMS`，发 GitHub Release 直接粘贴；新增 Issue 模板（bug / feature
+  结构化表单）；新增 AGENTS.md 固化跨 Agent 仓库约定。
+
+### Changed
+
+- smoke-host 新增完整生命周期集成断言（装 → 停 → 启 → 卸 → 恢复 → 彻底删除 →
+  投影校验 → 未知名 400）；`needRestart` 纪律不变：本版含 Host 改动，更新后需
+  重启 dsh web 生效。
+
 ## 0.8.19 — 2026-10-08
 
 ### Removed

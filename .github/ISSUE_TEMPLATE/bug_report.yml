@@ -1,0 +1,63 @@
+name: Bug 报告
+description: 面板功能异常、安装问题或报错
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先搜索现有 Issue，避免重复。**请不要在 Issue 里粘贴密码、token、API key 或公司内部敏感内容。**
+  - type: input
+    id: version
+    attributes:
+      label: 工作台版本
+      description: 面板顶栏显示的版本号（如 0.8.20）
+    validations:
+      required: true
+  - type: input
+    id: dsh-version
+    attributes:
+      label: dsh 版本
+      description: 运行 dsh --version 的输出（桌面端在「关于」里看）
+    validations:
+      required: true
+  - type: dropdown
+    id: install-kind
+    attributes:
+      label: 安装形态
+      options:
+        - git 检出（link 安装）
+        - GitHub 直装（tarball）
+        - 桌面端插件管理安装
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 出问题的功能区
+      options:
+        - 工作台面板（条目/分组/搜索）
+        - 技能专区（安装/导入/停用/回收站/更新）
+        - 技能市场
+        - 检查更新 / 一键更新
+        - 安装/卸载插件本身
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从哪一步开始、点了什么、期望发生什么、实际发生了什么
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 报错 / 日志
+      description: 面板底部日志区或 dsh 控制台的报错原文（可脱敏）
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: 截图、系统版本、其他有助于定位的上下文

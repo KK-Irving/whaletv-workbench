@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import type { WorkbenchHealthEntry, WorkbenchUsageRecord } from '../../shared.ts'
+import { isAbortError } from '../net.ts'
 import { NOTICE_AUTO_DISMISS_MS } from './notices.ts'
 import type { WorkbenchPanelProps } from '../contract.ts'
 
@@ -43,7 +44,8 @@ export function usePanelData(options: UsePanelDataOptions): {
       actions.setState(next)
       actions.setLoadError(null)
     } catch (error) {
-      actions.setLoadError(error instanceof Error ? error.message : String(error))
+      // Aborted = panel unmounted; the store must not inherit a dead fetch's error.
+      if (!isAbortError(error)) actions.setLoadError(error instanceof Error ? error.message : String(error))
     }
   }, [actions, loadState])
 
@@ -64,6 +66,7 @@ export function usePanelData(options: UsePanelDataOptions): {
       console.info('[whaletv-workbench] /skills →', next)
       actions.setSkills(next)
     } catch (error) {
+      if (isAbortError(error)) return
       const message = error instanceof Error ? error.message : String(error)
       // eslint-disable-next-line no-console
       console.warn('[whaletv-workbench] /skills failed:', message)
@@ -105,7 +108,7 @@ export function usePanelData(options: UsePanelDataOptions): {
     try {
       setHealth((await checkHealth()).results)
     } catch (error) {
-      actions.setLoadError(error instanceof Error ? error.message : String(error))
+      if (!isAbortError(error)) actions.setLoadError(error instanceof Error ? error.message : String(error))
     } finally {
       setHealthBusy(false)
     }

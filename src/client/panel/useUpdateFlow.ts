@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import type { WorkbenchUpdateCheckResult, WorkbenchUpdateProgress, WorkbenchUpdateHistoryEntry } from '../../shared.ts'
+import { isAbortError } from '../net.ts'
 import { markReopenAfterRebuild, NOTICE_AUTO_DISMISS_MS, updateAvailable } from './notices.ts'
 import type { WorkbenchPanelProps } from '../contract.ts'
 
@@ -124,6 +125,9 @@ export function useUpdateFlow(options: UseUpdateFlowOptions): {
         actions.setLastResult('已是最新版本，无需更新。')
       }
     } catch (error) {
+      // An abort means the panel unmounted mid-request: the store outlives
+      // the component, so a stale "更新失败" must not be written.
+      if (isAbortError(error)) return
       actions.setUpdateLog(error instanceof Error ? error.message : String(error))
       actions.setLastResult('更新失败，详见下方日志。')
     } finally {
@@ -142,6 +146,7 @@ export function useUpdateFlow(options: UseUpdateFlowOptions): {
       const result = await checkUpdate()
       actions.setCheckResult(result)
     } catch (error) {
+      if (isAbortError(error)) return
       actions.setCheckResult({
         ok: false, upToDate: false,
         error: error instanceof Error ? error.message : String(error),
@@ -156,7 +161,7 @@ export function useUpdateFlow(options: UseUpdateFlowOptions): {
     try {
       await skipUpdate(sha)
     } catch (error) {
-      actions.setLoadError(error instanceof Error ? error.message : String(error))
+      if (!isAbortError(error)) actions.setLoadError(error instanceof Error ? error.message : String(error))
       return
     }
     await runCheck()
@@ -182,6 +187,7 @@ export function useUpdateFlow(options: UseUpdateFlowOptions): {
       void reload()
       void reloadHistory()
     } catch (error) {
+      if (isAbortError(error)) return
       actions.setUpdateLog(error instanceof Error ? error.message : String(error))
       actions.setLastResult('回滚失败，详见下方日志。')
     } finally {

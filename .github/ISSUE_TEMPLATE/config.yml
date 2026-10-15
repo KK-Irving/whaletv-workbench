@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: DeepSeek Harness 上游问题
+    url: https://github.com/deepseek-ai/deepseek-harness/issues
+    about: dsh 本体（非本插件）的问题请到上游仓库反馈

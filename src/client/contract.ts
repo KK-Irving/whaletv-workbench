@@ -14,8 +14,8 @@ import type {
   WorkbenchMarketInstallRequest, WorkbenchMarketInstallResult, WorkbenchMarketSearch,
   WorkbenchSessionFollowupResult,
   WorkbenchSkillImportRequest, WorkbenchSkillImportResult, WorkbenchSkillInstallRequest,
-  WorkbenchSkillInstallResult, WorkbenchSkillList, WorkbenchSkillRemoveResult,
-  WorkbenchSkillUpdateResult, WorkbenchState,
+  WorkbenchSkillInstallResult, WorkbenchSkillLifecycleResult, WorkbenchSkillList,
+  WorkbenchSkillRemoveResult, WorkbenchSkillUpdateResult, WorkbenchState,
   WorkbenchUpdateCheckResult, WorkbenchUpdateHistory, WorkbenchUpdateProgress,
   WorkbenchUpdateResult, WorkbenchUpdateRollbackResult, WorkbenchUpdateSkipResult, WorkbenchUsage,
 } from '../shared.ts'
@@ -64,6 +64,12 @@ export type WorkbenchInjected = {
   importSkill: (request: WorkbenchSkillImportRequest) => Promise<WorkbenchSkillImportResult>
   /** Remove a workbench-owned skill by name. */
   removeSkill: (name: string) => Promise<WorkbenchSkillRemoveResult>
+  /** 停用 (suspended=true) / 启用 (false): park the files out of every provider's view. */
+  suspendSkill: (name: string, suspended: boolean) => Promise<WorkbenchSkillLifecycleResult>
+  /** Put a trashed skill's files back into the skills root. */
+  restoreSkill: (name: string) => Promise<WorkbenchSkillLifecycleResult>
+  /** Hard-delete a trashed skill's files and drop its record. */
+  purgeSkill: (name: string) => Promise<WorkbenchSkillLifecycleResult>
   /** Re-clone a skill's recorded origin and apply a newer head (P3-21). */
   updateSkill: (name: string) => Promise<WorkbenchSkillUpdateResult>
   /** Search the aggregated skill market (SkillHub + ClawHub, Host-proxied). */

@@ -17,6 +17,7 @@ config/workbench.json
 
 # Runtime / tool scratch
 .workspace/
+.artifacts/
 report-output/
 *.log
 .DS_Store

@@ -35,12 +35,13 @@ import type {
   WorkbenchMarketInstallRequest, WorkbenchMarketInstallResult, WorkbenchMarketSearch,
   WorkbenchSessionFollowupResult,
   WorkbenchSkillImportRequest, WorkbenchSkillImportResult, WorkbenchSkillInstallRequest,
-  WorkbenchSkillInstallResult, WorkbenchSkillList, WorkbenchSkillRemoveResult,
-  WorkbenchSkillUpdateResult, WorkbenchState,
+  WorkbenchSkillInstallResult, WorkbenchSkillLifecycleResult, WorkbenchSkillList,
+  WorkbenchSkillRemoveResult, WorkbenchSkillUpdateResult, WorkbenchState,
   WorkbenchUpdateCheckResult, WorkbenchUpdateHistory, WorkbenchUpdateProgress,
   WorkbenchUpdateResult, WorkbenchUpdateRollbackResult, WorkbenchUpdateSkipResult, WorkbenchUsage,
   WorkbenchUsageRecordResult,
 } from '../shared.ts'
+import { trackedFetch } from './net.ts'
 import { createWorkbenchStore } from './store.ts'
 import { SidebarEntry } from './SidebarEntry.tsx'
 import { WorkbenchPanel } from './WorkbenchPanel.tsx'
@@ -73,7 +74,7 @@ export const inject = [
  * cryptic JSON parse error.
  */
 async function fetchJson<T extends { ok: boolean; error?: string }>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init)
+  const response = await trackedFetch(url, init)
   const text = await response.text()
   let body: unknown = null
   if (text !== '') {
@@ -176,6 +177,24 @@ export function apply(ctx: ClientContext): void {
       }),
     removeSkill: (name: string) =>
       fetchJson<WorkbenchSkillRemoveResult>('/whaletv/workbench/skills/remove', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      }),
+    suspendSkill: (name: string, suspended: boolean) =>
+      fetchJson<WorkbenchSkillLifecycleResult>('/whaletv/workbench/skills/suspend', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, suspended }),
+      }),
+    restoreSkill: (name: string) =>
+      fetchJson<WorkbenchSkillLifecycleResult>('/whaletv/workbench/skills/restore', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      }),
+    purgeSkill: (name: string) =>
+      fetchJson<WorkbenchSkillLifecycleResult>('/whaletv/workbench/skills/purge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name }),

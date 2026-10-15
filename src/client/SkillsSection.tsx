@@ -7,6 +7,8 @@ import { useState } from 'react'
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { WorkbenchSkillList, WorkbenchSkillSummary } from '../shared.ts'
 import type { WorkbenchInjected } from './contract.ts'
+import { isAbortError } from './net.ts'
+import type { ConfirmRequest } from './panel/ConfirmDialog.tsx'
 import { SkillsMarket } from './panel/SkillsMarket.tsx'
 import css from './WorkbenchPanel.module.css'
 
@@ -135,10 +137,23 @@ export function SkillsSection(props: {
   marketSearch: WorkbenchInjected['marketSearch']
   marketDetail: WorkbenchInjected['marketDetail']
   marketInstall: WorkbenchInjected['marketInstall']
+  /** Lifecycle actions (v0.8.20): 卸载(回收站)/停用启用/恢复/彻底删除. */
+  removeSkill: WorkbenchInjected['removeSkill']
+  suspendSkill: WorkbenchInjected['suspendSkill']
+  restoreSkill: WorkbenchInjected['restoreSkill']
+  purgeSkill: WorkbenchInjected['purgeSkill']
+  /** Open a source page link in a tab (market detail 来源链接). */
+  openUrl: (url: string) => void
+  /** In-panel confirm dialog (卸载/彻底删除 go through it). */
+  askConfirm: (request: ConfirmRequest) => void
   onUse: (name: string) => void
   onReload: () => void
 }) {
-  const { skills, skillsLoading, query, installSkill, importSkill, updateSkill, marketSearch, marketDetail, marketInstall, onUse, onReload } = props
+  const {
+    skills, skillsLoading, query, installSkill, importSkill, updateSkill,
+    marketSearch, marketDetail, marketInstall,
+    removeSkill, suspendSkill, restoreSkill, purgeSkill, openUrl, askConfirm, onUse, onReload,
+  } = props
   /** Which pane is active: the installed catalog or the aggregated market. */
   const [view, setView] = useState<'installed' | 'market'>('installed')
   const [showForm, setShowForm] = useState(false)
@@ -155,6 +170,13 @@ export function SkillsSection(props: {
     query === ''
     || s.name.toLowerCase().includes(query)
     || s.description.toLowerCase().includes(query))
+
+  /** Suspended (停用) rows, matching the panel query like the main grid. */
+  const filteredSuspended = (skills?.suspended ?? []).filter(s =>
+    query === '' || s.name.toLowerCase().includes(query))
+  /** Trashed (回收站) rows, same filter. */
+  const filteredTrashed = (skills?.trashed ?? []).filter(s =>
+    query === '' || s.name.toLowerCase().includes(query))
 
   // How many of the just-installed skills are already visible in the current
   // catalog. Displayed on the success notice so the user can tell at a
@@ -192,6 +214,88 @@ export function SkillsSection(props: {
   // was removed on purpose — an accidental edit could silently corrupt an
   // installed skill, and delete + reinstall is the safer recovery for
   // ordinary users. The /skills/source route went with it.
+
+  /** Lifecycle state: which skill row is mid-action (v0.8.20). */
+  const [lifecycleBusy, setLifecycleBusy] = useState<string | null>(null)
+
+  /** 停用 / 启用 — non-destructive, no confirm; errors surface inline. */
+  const submitSuspend = async (name: string, suspended: boolean): Promise<void> => {
+    setLifecycleBusy(name)
+    setError(null)
+    try {
+      await suspendSkill(name, suspended)
+      onReload()
+    } catch (err) {
+      if (!isAbortError(err)) setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setLifecycleBusy(null)
+    }
+  }
+
+  /** 卸载 — parks the files in the trash area (recoverable), so confirm
+   * only guards against a misclick, not against data loss. */
+  const submitRemove = (name: string): void => {
+    askConfirm({
+      title: `卸载技能「${name}」`,
+      description: '技能文件会移入回收站（可随时恢复），dsh 技能目录里立即不可见。彻底删除请在回收站中操作。',
+      confirmLabel: '卸载',
+      cancelLabel: '取消',
+      danger: true,
+      onConfirm: () => {
+        void (async () => {
+          setLifecycleBusy(name)
+          setError(null)
+          try {
+            await removeSkill(name)
+            onReload()
+          } catch (err) {
+            if (!isAbortError(err)) setError(err instanceof Error ? err.message : String(err))
+          } finally {
+            setLifecycleBusy(null)
+          }
+        })()
+      },
+    })
+  }
+
+  /** 恢复 — moves the trashed files back; refuses when the name is taken. */
+  const submitRestore = async (name: string): Promise<void> => {
+    setLifecycleBusy(name)
+    setError(null)
+    try {
+      await restoreSkill(name)
+      onReload()
+    } catch (err) {
+      if (!isAbortError(err)) setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setLifecycleBusy(null)
+    }
+  }
+
+  /** 彻底删除 — the only destructive step; confirmed with the danger tone. */
+  const submitPurge = (name: string): void => {
+    askConfirm({
+      title: `彻底删除「${name}」`,
+      description: '回收站中的技能文件将被永久删除，此操作不可撤销。',
+      confirmLabel: '彻底删除',
+      cancelLabel: '取消',
+      danger: true,
+      onConfirm: () => {
+        void (async () => {
+          setLifecycleBusy(name)
+          setError(null)
+          try {
+            await purgeSkill(name)
+            onReload()
+          } catch (err) {
+            if (!isAbortError(err)) setError(err instanceof Error ? err.message : String(err))
+          } finally {
+            setLifecycleBusy(null)
+          }
+        })()
+      },
+    })
+  }
 
   const submitInline = async (): Promise<void> => {
     const name = inlineDraft.name.trim()
@@ -298,6 +402,7 @@ export function SkillsSection(props: {
           marketSearch={marketSearch}
           marketDetail={marketDetail}
           marketInstall={marketInstall}
+          openUrl={openUrl}
           onInstalled={onReload}
         />
       )}
@@ -496,10 +601,81 @@ export function SkillsSection(props: {
                   {updatingSkill === skill.name ? '检查中…' : '检查更新'}
                 </Button>
               )}
+              {skill.removable && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => { void submitSuspend(skill.name, true) }}
+                    disabled={lifecycleBusy !== null}
+                    title="移出技能目录：dsh 与模型都不再看到它，随时可在此启用"
+                  >
+                    停用
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => { submitRemove(skill.name) }}
+                    disabled={lifecycleBusy !== null}
+                    title="移入回收站（可恢复）"
+                  >
+                    卸载
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         ))}
       </div>}
+
+      {view === 'installed' && filteredSuspended.length > 0 && (
+        <div className={css.holdingBlock}>
+          <p className={css.holdingTitle}>已停用（{filteredSuspended.length}）— 不出现在 dsh 技能目录，文件保留在停放区</p>
+          {filteredSuspended.map(skill => (
+            <div key={`suspended:${skill.name}`} className={css.holdingRow}>
+              <span className={css.holdingName}>{skill.name}</span>
+              {skill.description !== undefined && <span className={css.holdingMeta}>{skill.description}</span>}
+              <span className={css.holdingMeta}>{skill.installedAt.slice(0, 10)}</span>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => { void submitSuspend(skill.name, false) }}
+                disabled={lifecycleBusy !== null}
+              >
+                {lifecycleBusy === skill.name ? '处理中…' : '启用'}
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {view === 'installed' && filteredTrashed.length > 0 && (
+        <div className={css.holdingBlock}>
+          <p className={css.holdingTitle}>回收站（{filteredTrashed.length}）— 卸载的技能可恢复；彻底删除后不可找回</p>
+          {filteredTrashed.map(skill => (
+            <div key={`trashed:${skill.name}`} className={css.holdingRow}>
+              <span className={css.holdingName}>{skill.name}</span>
+              <span className={css.holdingMeta}>卸载于 {skill.trashedAt.slice(0, 10)}</span>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => { void submitRestore(skill.name) }}
+                disabled={lifecycleBusy !== null}
+              >
+                {lifecycleBusy === skill.name ? '处理中…' : '恢复'}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => { submitPurge(skill.name) }}
+                disabled={lifecycleBusy !== null}
+              >
+                彻底删除
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   )
 }

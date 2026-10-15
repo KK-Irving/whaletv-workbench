@@ -18,7 +18,7 @@ WhaleTV 工作台 —— DeepSeek Harness（`dsh`）的站外 Web 插件：把�
   - **「+ 新建技能」两种模式**：
     - **手写正文**：填入 name / description / 正文 → 自动包 YAML frontmatter 写到 `$DSH_HOME/skills/<name>/SKILL.md`。
     - **从 Git 仓库导入**：URL + 可选 ref + 可选子路径 → 浅克隆到 staging → 自动识别三种形态：**bundle**（含 SKILL.md 的目录，连同 assets 一起复制）/ **flat**（单 `.md`）/ **batch**（parent 目录下多个 `<child>/SKILL.md`，一次装全）。
-  - **删除**：只允许工作台自己写入 `$DSH_HOME/skills/` 的技能。项目/agent/内置技能保持只读。
+  - **生命周期管理**（v0.8.20）：已装技能可**停用 / 启用**（文件移出技能根目录到停放区，dsh 与模型都不再看到，随时启用移回）与**卸载**（移入回收站，可随时**恢复**，或**彻底删除**——唯一的硬删路径，走危险色确认弹窗）。项目/agent/内置技能保持只读。
   - **诊断**：`GET /whaletv/workbench/skills/debug` 返回本地 `$DSH_HOME/skills` 路径、目录内容、相关环境变量、dsh 官方注册表 snapshot——用来定位"文件在盘上但面板看不到"的问题。
 - **偏好设置**：dsh ≥ 0.1.7 把插件的 `Config` schema（`updateRepo`，声明为 volatile）直接投影成 Plugins 设置页的在线表单，无需自研卡片；插件的自持数据（技能版本记录 `installed-skills.json`、跳过的更新头 `update-state.json`）放在 `$DSH_HOME/whaletv-workbench/` 自己的 JSON 文档里，不占 settings 文档。
 - **检查更新 / 一键更新**（按安装形态分流）：**git 检出安装**——「检查更新」执行 `git fetch` + ahead/behind 对比并展示新提交列表，「更新」执行 `git pull --ff-only` → `pnpm install` + 重建 bundle → `clientModules.rebuilt` 热注入，附提交级跳过/回滚；**tarball 安装**（桌面端 / `plugin add github:`）——对比本地与更新仓库的版本号，「更新」在 profile 目录执行 `pnpm add github:<repo>` 在线装新版本（v0.8.1 起直连 pnpm，绕开插件管理器的误报），重启生效。版本探测走 raw / jsDelivr / GitHub API 三源回退链。
@@ -116,6 +116,7 @@ node scripts/install-profile.mjs web
 
 ```
 ├── package.json            # dsh.bundle.patch + dsh.client 声明 + 构建脚本
+├── AGENTS.md               # 跨 Agent 仓库协作规则（架构边界 / 安全不变量 / 变更纪律）
 ├── cordis.patch.yml        # Bundle patch layer（`dsh plugin add` 自动挂载）
 ├── tsdown.config.ts        # 双面构建（Host lib + 浏览器 closure-factory bundle）
 ├── lib/                    # 构建产物（随仓库分发，零构建安装）
@@ -123,6 +124,7 @@ node scripts/install-profile.mjs web
 ├── LICENSE                 # MIT
 ├── CHANGELOG.md            # 版本日志（每次发版一条条目）
 ├── assets/workbench.svg    # 工作台图标（矢量，构建时内嵌）
+├── .github/ISSUE_TEMPLATE/ # Issue 表单（bug / feature）
 ├── docs/
 │   ├── DESIGN.md           # 设计与 UI 规划
 │   ├── ROADMAP.md          # 路线图与执行状态
@@ -132,6 +134,7 @@ node scripts/install-profile.mjs web
 │   ├── link-harness-deps.mjs   # 镜像 harness 依赖 junction（跨版本容错）
 │   ├── check-version.mjs   # 版本三处一致性校验
 │   ├── check-lib-drift.mjs # lib/ 漂移门禁（提交的产物必须等于一次全新构建）
+│   ├── make-release-notes.mjs # 发版说明生成（兼容 dsh 行 + CHANGELOG 摘录 + SHA256SUMS）
 │   ├── install-profile.mjs     # 一键安装到 dsh web profile
 │   ├── unit.mjs                # 纯函数单测（node --test，免构建 / 免 peer）
 │   ├── smoke-client.mjs        # client bundle 冒烟测试
@@ -157,8 +160,9 @@ node scripts/install-profile.mjs web
         │   ├── usePanelData.ts     # 数据加载 + 可达性
         │   ├── useUpdateFlow.ts    # 更新流 + 进度轮询 + 通知自动关闭
         │   └── useEntriesEditing.ts# 编辑态 + 持久化 + 拖拽/键盘重排
-        ├── SkillsSection.tsx   # 技能专区（安装/导入/检查更新）
+        ├── SkillsSection.tsx   # 技能专区（安装/导入/检查更新/生命周期）
         ├── SidebarEntry.tsx    # 侧边栏入口
+        ├── net.ts          # 在途请求注册表（面板卸载统一 abort）
         ├── store.ts        # 共享 store（面板开关/搜索/更新状态）
         ├── contract.ts     # inject 面类型
         └── icon.ts         # 图标 data URL
@@ -194,7 +198,7 @@ node scripts/install-profile.mjs web
 
 ## 版本
 
-当前版本 **v0.8.19**（对齐 dsh 0.2.0-rc.2）。每次发版的变更详见 [CHANGELOG.md](./CHANGELOG.md)。面板顶部会显示实际运行的版本号（读自 `package.json`），跟这里对齐即可（`pnpm run check:version` 会在冒烟链里校验三处一致）。
+当前版本 **v0.8.20**（对齐 dsh 0.2.0-rc.2）。每次发版的变更详见 [CHANGELOG.md](./CHANGELOG.md)。面板顶部会显示实际运行的版本号（读自 `package.json`），跟这里对齐即可（`pnpm run check:version` 会在冒烟链里校验三处一致）。
 
 ## License
 

@@ -843,3 +843,44 @@
   color: var(--dsw-alias-label-primary);
   overflow-wrap: anywhere;
 }
+
+/* Suspended (停用) + trash (回收站) lists under the installed grid (v0.8.20). */
+.holdingBlock {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--dsw-alias-border-secondary);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.holdingTitle {
+  margin: 0;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.holdingRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.holdingName {
+  flex: none;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.holdingMeta {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-tertiary);
+}
