@@ -13,8 +13,12 @@
  * dsh removes/renames a package (dsh-client-runtime, dsh-client-web-react,
  * dsh-client-schema-form in the 0.1.2 cycle) the stale junction it leaves
  * behind dangles. This pass replaces broken junctions with fresh links into
- * the checkout source tree, found by walking `packages/**` (bounded depth,
- * skipping node_modules/.git/lib/dist) for a manifest whose `name` matches.
+ * the checkout source tree, found by walking the checkout for a manifest
+ * whose `name` matches. The walk is breadth-first on purpose: harness keeps
+ * its framework layer in `vendor/*` (cordis, schemastery, …) next to a much
+ * larger `packages/*` tree, and a depth-first walk with a size cap ran out
+ * of budget inside packages/ before ever reaching vendor/ (observed on the
+ * 2026-12 alignment run — exactly the packages the typecheck imports most).
  */
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -65,23 +69,33 @@ function ensureJunction(link, target) {
   return 'repaired'
 }
 
-/** Recursively index checkout package manifests (bounded depth, pruned dirs). */
-function indexCheckout(dir, depth = 0) {
-  if (depth > 4 || !existsSync(dir) || checkoutIndex.size > 400) return
-  let entries
-  try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
-  const manifest = join(dir, 'package.json')
-  if (existsSync(manifest)) {
-    try {
-      const name = JSON.parse(readFileSync(manifest, 'utf8')).name
-      if (typeof name === 'string' && !checkoutIndex.has(name)) checkoutIndex.set(name, dir)
-    } catch { /* unreadable manifest: not indexable */ }
-  }
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue
-    if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'lib'
-      || entry.name === 'dist' || entry.name === 'tests' || entry.name === 'docs') continue
-    indexCheckout(join(dir, entry.name), depth + 1)
+/**
+ * Index checkout package manifests breadth-first: every directory at depth N
+ * is indexed before anything at depth N+1. A size cap still bounds runaway
+ * walks, but BFS guarantees the shallow layers (vendor/* holds the cordis
+ * framework family; packages/* top level holds the feature packages) are
+ * fully indexed before deep subtrees can exhaust the budget.
+ */
+function indexCheckout(root) {
+  const queue = [[root, 0]]
+  while (queue.length > 0 && checkoutIndex.size <= 2000) {
+    const [dir, depth] = queue.shift()
+    if (depth > 6 || !existsSync(dir)) continue
+    let entries
+    try { entries = readdirSync(dir, { withFileTypes: true }) } catch { continue }
+    const manifest = join(dir, 'package.json')
+    if (existsSync(manifest)) {
+      try {
+        const name = JSON.parse(readFileSync(manifest, 'utf8')).name
+        if (typeof name === 'string' && !checkoutIndex.has(name)) checkoutIndex.set(name, dir)
+      } catch { /* unreadable manifest: not indexable */ }
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'lib'
+        || entry.name === 'dist' || entry.name === 'tests' || entry.name === 'docs') continue
+      queue.push([join(dir, entry.name), depth + 1])
+    }
   }
 }
 

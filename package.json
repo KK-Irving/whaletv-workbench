@@ -1,6 +1,6 @@
 {
   "name": "whaletv-workbench",
-  "version": "0.8.20",
+  "version": "0.8.21",
   "private": true,
   "description": "WhaleTV 工作台插件：网页/文档/应用/技能一键跳转 + 点击即用的自更新，热插入 DeepSeek Harness (dsh) Web 界面",
   "license": "MIT",
@@ -55,7 +55,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.0.0",
-    "@types/react": "~18.3.1",
+    "@types/react": "~19.3.2",
     "clsx": "^2.0.0",
     "eslint": "^10.11.0",
     "eslint-plugin-react-hooks": "^7.1.1",
@@ -85,7 +85,7 @@
     "@deepseek-ai/dsh-session": "*",
     "@deepseek-ai/dsh-skill": "*",
     "@deepseek-ai/schemastery": "*",
-    "react": "^18.2.0",
+    "react": "^18.2.0 || ^19.0.0",
     "yaml": "^2.0.0"
   }
 }

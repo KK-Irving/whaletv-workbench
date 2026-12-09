@@ -116,12 +116,32 @@ export function apply(ctx: ClientContext): void {
       window.open(url, '_blank', inDesktop ? 'noopener,noreferrer,dsh-tab' : 'noopener,noreferrer')
     },
     openPath: async (path) => {
-      // dsh ≥ 0.1.2: native path opening is the session-controller RPC
-      // `session.openWorkspacePath` (the client workspaces service lost
-      // openPath when the client runtime package was removed).
-      const result = await ctx.remote.session.openWorkspacePath({ path })
-      if (!result.ok) {
-        throw new Error(`打开路径失败：${result.error.message}`)
+      // Native path opening moved between dsh generations: the
+      // session-controller RPC `session.openWorkspacePath` (≤ 0.2.0-rc.2)
+      // became the workspace-files API `desktopFiles.open({ path })` on
+      // current master. Access both structurally — typed against the
+      // minimal shape each returns — so one build spans every running dsh
+      // without an inject-list change (older hosts simply leave
+      // `desktopFiles` undefined and take the legacy branch).
+      const remotes = ctx.remote as unknown as {
+        desktopFiles?: {
+          open: (request: { path: string }) => Promise<{ ok: boolean; error?: { message: string } }>
+        }
+        session?: {
+          openWorkspacePath?: (request: { path: string }) => Promise<{ ok: boolean; error?: { message: string } }>
+        }
+      }
+      const viaDesktop = await remotes.desktopFiles?.open({ path })
+      if (viaDesktop !== undefined) {
+        if (!viaDesktop.ok) throw new Error(`打开路径失败：${viaDesktop.error?.message ?? '未知错误'}`)
+        return
+      }
+      const viaSession = await remotes.session?.openWorkspacePath?.({ path })
+      if (viaSession === undefined) {
+        throw new Error('当前 dsh 未提供打开本地路径的 remote 接口（desktopFiles 与 session.openWorkspacePath 均不可用）')
+      }
+      if (!viaSession.ok) {
+        throw new Error(`打开路径失败：${viaSession.error?.message ?? '未知错误'}`)
       }
     },
     startSession: () => {

@@ -2,6 +2,30 @@
 
 Notable changes per version. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) loosely; pre-1.0 minor bumps carry feature-level changes because the API surface is still shaping up.
 
+## 0.8.21 — 2026-12-09
+
+### Fixed
+
+- **对齐 harness master（dsh alignment 恢复绿）。** 周度对齐检查在 12-07 转红暴露了
+  三处上游漂移，逐一修复：
+  - **`link-harness-deps.mjs` 索引改为广度优先**：harness 把框架层（cordis /
+    schemastery / cosmokit 等 13 个包）从 `packages/` 迁到 `vendor/`，而旧的
+    深度优先索引带着 400 个 manifest 的配额在 `packages/**` 深处耗尽——
+    实测恰好 401 个停下，`@deepseek-ai/cordis` / `@deepseek-ai/schemastery`
+    根本没进索引，导致类型检查大面积 TS2307。现改 BFS + 配额 2000（实测全树
+    472 个 manifest 完整入索引，vendor 浅层必然先于深层入队）；包名未变，
+    导入面无需迁移。
+  - **`@types/react` 18 → 19**（peer `react` 放宽为 `^18.2.0 || ^19.0.0`）：
+    harness 已迁 React 19 类型，其 primitives 的 d.ts 以 React 19 的
+    `ReactNode`（含 `bigint`）签名，用 18 类型做 JSX 检查产生几十个 TS2786。
+    React 19 类型是超集，对仍跑 React 18 运行时的旧版 dsh 同样兼容。
+  - **`openPath` 跨版本迁移**：`remote.session.openWorkspacePath` 在 master 上
+    被移除，继任者是 workspace-files API 的 `remote.desktopFiles.open({ path })`。
+    按本仓库既有的结构化访问模式改写：优先新接口、缺失时回退旧接口、两者皆无
+    给出可读报错——一个构建同时兼容新旧运行时，inject 清单不变。
+  - 修复后本地以「harness master lib + React 19 类型」全量 `tsc --noEmit` 为
+    0 错误（等价 CI 对齐检查的第 8 步），全链 smoke 绿，client bundle 重建。
+
 ## 0.8.20 — 2026-10-15
 
 ### Added
